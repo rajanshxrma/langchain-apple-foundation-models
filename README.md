@@ -19,17 +19,19 @@ llm.invoke("What is the capital of France?")
 pip install langchain-apple-foundation-models
 ```
 
-Requires macOS 26+ with Apple Intelligence enabled and Apple Silicon.
+Requires macOS 26+ with Apple Intelligence enabled and Apple Silicon. Apple ships its Python SDK as source only, so `pip` builds it: install Xcode 26+ first.
 
 ## Why
 
-Apple shipped a Python SDK for its on-device model this year (`apple-foundation-models`), but there was no LangChain provider for it -- meaning none of LangChain's chains, agents, or tool-calling abstractions could target Apple's on-device model. This closes that gap.
+Apple ships a Python SDK for its on-device model ([`apple-fm-sdk`](https://github.com/apple/python-apple-fm-sdk)), but there was no LangChain provider for it -- meaning none of LangChain's chains, agents, or tool-calling abstractions could target Apple's on-device model. This closes that gap.
 
 ## Features
 
-- **Tool calling**: pass LangChain `@tool`-decorated functions via `.bind_tools([...])`, same as any other LangChain chat model.
-- **Structured output**: `.with_structured_output(schema)` for JSON-schema or Pydantic-constrained generation.
-- **Streaming**: `.stream(...)` yields tokens as they're generated.
+- **Tool calling**: `.bind_tools([...])` returns the model's requested calls, parallel ones included, as `tool_calls`; your agent runs them. `tool_choice` is supported.
+- **Structured output**: `.with_structured_output(schema)` for JSON Schema, Pydantic or TypedDict, enforced by Apple's guided generation.
+- **Streaming**: `.stream(...)` yields text as it's generated.
+- **Message history**: every call replays the message list into a fresh native session, so edited histories, tool results and batches behave as with any other chat model.
+- **Token usage**: `usage_metadata` counted with Apple's own tokenizer.
 - Zero network calls -- generation happens entirely on-device.
 
 ## Architecture
@@ -37,7 +39,7 @@ Apple shipped a Python SDK for its on-device model this year (`apple-foundation-
 ```mermaid
 flowchart LR
     App["Your LangChain code<br/>chains / agents / tools"] -->|".invoke() .stream() .bind_tools()"| Provider["ChatAppleFoundationModels"]
-    Provider --> SDK["apple-foundation-models<br/>(Python SDK)"]
+    Provider --> SDK["apple-fm-sdk<br/>(Apple's Python SDK)"]
     SDK --> FM["Foundation Models framework<br/>on-device, Apple Silicon"]
     FM -.->|"no network call, ever"| SDK
 ```
@@ -47,6 +49,7 @@ flowchart LR
 ## Example: tool calling
 
 ```python
+from langchain_core.messages import HumanMessage
 from langchain_core.tools import tool
 from langchain_apple_foundation_models import ChatAppleFoundationModels
 
@@ -56,15 +59,25 @@ def get_weather(city: str) -> str:
     return f"The weather in {city} is sunny and 72F."
 
 llm = ChatAppleFoundationModels().bind_tools([get_weather])
-llm.invoke("What's the weather in Austin?")
+messages = [HumanMessage("What's the weather in Austin?")]
+request = llm.invoke(messages)
+results = [get_weather.invoke(call) for call in request.tool_calls]
+llm.invoke([*messages, request, *results]).content
 ```
+
+Up to 0.2.0, Apple's framework ran bound tools itself and `invoke` returned the final answer. The model now only requests the call, which is the contract LangChain agents rely on.
+
+## Tests
+
+`pytest` runs LangChain's own `langchain-tests` suite plus this package's tests against the on-device model. All standard integration tests that apply pass; the skipped ones cover images, audio, PDFs and model overrides. One standard unit test, `test_serdes`, is an expected failure: `langchain-core` refuses to load any class outside its built-in list, so the same round trip is tested with the class allowed explicitly.
 
 ## Known limitations
 
-- **Multi-turn history is owned by the underlying `Session`, not LangChain's message list.** Each `ChatAppleFoundationModels` instance lazily creates one on-device `Session` and reuses it across calls; if you pass a message list that diverges from what the session itself has tracked, the two can get out of sync. Fresh chains work naturally; manually-edited history does not yet.
-- **Concurrent calls are serialized, by design.** The on-device framework supports one in-flight generation per process (the Python SDK exposes a single global native session), so the provider guards every generation with a process-wide lock. `batch()`/`abatch()` and multi-threaded use are safe, but execute one generation at a time -- concurrency adds no throughput on this backend. And because of the session-owned history above, batch items on one instance join the same running conversation, exactly as sequential `invoke()` calls do.
-- Built on the [`apple-foundation-models`](https://github.com/btucker/apple-foundation-models-py) unofficial Python bindings (alpha), which itself wraps Apple's Foundation Models framework -- both inherit Apple's current 4,096-token context window.
-- No support (yet) for Apple's newer multi-model / Private Cloud Compute routing announced at WWDC26 -- that requires an OS/SDK combination not yet stable enough to depend on. See the repo issues for status.
+- Apple's context window is 4,096 tokens, history and tool definitions included.
+- With tools bound or a schema set, `.stream()` yields one chunk: the SDK streams plain text only.
+- Guided generation has no union types, free-form dictionaries or non-string enums. Those schemas raise an error.
+- Parallel calls are safe but share one on-device model, so they add no throughput.
+- Text only. No support (yet) for Apple's Private Cloud Compute models.
 
 ## License
 

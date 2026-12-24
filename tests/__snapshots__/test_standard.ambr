@@ -8,7 +8,8 @@
     ]),
     'kwargs': dict({
       'max_tokens': 100,
-      'output_version': None,
+      'stop': list([
+      ]),
       'temperature': 0.0,
     }),
     'lc': 1,

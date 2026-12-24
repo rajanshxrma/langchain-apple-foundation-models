@@ -21,7 +21,7 @@ classifiers = [
 ]
 dependencies = [
     "langchain-core>=0.3",
-    "apple-foundation-models>=0.2.2",
+    "apple-fm-sdk>=0.2.3",
 ]
 
 [project.optional-dependencies]
