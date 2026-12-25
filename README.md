@@ -79,6 +79,8 @@ Up to 0.2.0, Apple's framework ran bound tools itself and `invoke` returned the 
 - Parallel calls are safe but share one on-device model, so they add no throughput.
 - Text only. No support (yet) for Apple's Private Cloud Compute models.
 
+If this was useful to you, a star on the repo helps other people find it.
+
 ## License
 
 MIT
